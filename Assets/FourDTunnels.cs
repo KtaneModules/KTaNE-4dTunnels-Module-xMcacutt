@@ -1,12 +1,43 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
 using UnityEngine;
-using Rnd = UnityEngine.Random;
+using wawa.IO;
+using Random = UnityEngine.Random;
+using wawa.Schemas;
 
 public class FourDTunnels : MonoBehaviour
 {
+    [Serializable]
+    public sealed class FourDTunnelsSettings
+    {
+        [TweaksSetting.Number("default 18 (only supported with disable advantageous features off)", "Revealed Symbols")]
+        public int RevealedSymbols { get; set; }
+        
+        [TweaksSetting.Checkbox("spawn in default rotation at center (only supported with disable advantageous features off)", "Start At Center")]
+        public bool StartInDefault { get; set; }
+
+        public FourDTunnelsSettings()
+        {
+            RevealedSymbols = 18;
+        }
+    }
+
+    public sealed class TweakSettings
+    {
+        public string DisableAdvantageous;
+    }
+    
+    private Config<FourDTunnelsSettings> moduleSettings;
+    
+    static readonly TweaksEditorSettings TweaksEditorSettings = TweaksEditorSettings 
+        .CreateListing("4dTunnels", "4dTunnels") 
+        .Register<FourDTunnelsSettings>()
+        .BuildAndClear();
+    
     public KMBombInfo Bomb;
     public KMBombModule Module;
     public KMSelectable ButtonUp;
@@ -50,7 +81,8 @@ public class FourDTunnels : MonoBehaviour
     private HashSet<int> _identifiedNodes;
     private List<int> _targetNodes;
     private int _numIdentifiedNodes = 18;
-    private int _numTargetNodes = 3;
+    private int _numTargetNodes = 4;
+    private bool _startInDefault = false;
     private int _currentTarget = 0;
     private bool _solved = false;
     private List<Action> _actionLog = new List<Action>();
@@ -60,6 +92,17 @@ public class FourDTunnels : MonoBehaviour
     void Start()
     {
         _moduleId = _moduleIdCounter++;
+        var tweaksSettingsJson = Path.Combine(Application.persistentDataPath, "Modsettings/TweakSettings.json");
+        if (File.Exists(tweaksSettingsJson))
+        {
+            var tweaksSettings = JsonConvert.DeserializeObject<TweakSettings>(File.ReadAllText(tweaksSettingsJson));
+            if (tweaksSettings != null && string.Equals(tweaksSettings.DisableAdvantageous, "Off", StringComparison.OrdinalIgnoreCase))
+            {
+                moduleSettings = new Config<FourDTunnelsSettings>("4dTunnels-settings.json");
+                _numIdentifiedNodes = moduleSettings.Read().RevealedSymbols;
+                _startInDefault = moduleSettings.Read().StartInDefault;
+            }
+        }
 
         ButtonUp.OnInteract = () => { PressButton(Button.Up); return false; };
         ButtonDown.OnInteract = () => { PressButton(Button.Down); return false; };
@@ -75,7 +118,7 @@ public class FourDTunnels : MonoBehaviour
             // Random identified nodes (3x3x3x3 grid = 81 nodes)
             _identifiedNodes = new HashSet<int>();
             while (_identifiedNodes.Count < _numIdentifiedNodes)
-                _identifiedNodes.Add(Rnd.Range(0, 81));
+                _identifiedNodes.Add(Random.Range(0, 81));
 
             // Check if there is at least a pair that's in the same 3D hyperplane
             foreach (var node1 in _identifiedNodes)
@@ -93,31 +136,38 @@ public class FourDTunnels : MonoBehaviour
                     // Optionally, allow nodes differing by 1 in two dimensions, others 0
                     if (distances.Count(d => d == 0) == 2 && distances.Count(d => d == 1) == 2)
                         found = true;
-                    if (found) break;
+                    if (found) break; 
                 }
                 if (found) break;
             }
         }
-        Debug.LogFormat("[4D Tunnels #{0}] Identified nodes: {1}", _moduleId, String.Join(", ", _identifiedNodes.Select(x => _symbolNames[x]).ToArray()));
 
         // Random target nodes, excluding center node and identified nodes
         var targetNodes = new HashSet<int>(_identifiedNodes);
         while (targetNodes.Count < (_numIdentifiedNodes + _numTargetNodes))
         {
-            var rnd = Rnd.Range(0, 81);
+            var rnd = Random.Range(0, 81);
             if (rnd != 40) targetNodes.Add(rnd); // Exclude middle node (1,1,1,1)
         }
         _targetNodes = targetNodes.Except(_identifiedNodes).ToList();
         Debug.LogFormat("[4D Tunnels #{0}] Target nodes: {1}", _moduleId, String.Join(", ", _targetNodes.Select(x => _symbolNames[x]).ToArray()));
 
-        // Random starting location
-        do _location = new Location(Rnd.Range(0, 3), Rnd.Range(0, 3), Rnd.Range(0, 3), Rnd.Range(0, 3));
-        while (_identifiedNodes.Contains(_location.ToInt()));
+        if (_startInDefault)
+        {
+            _location = new Location(1, 1, 1, 1);
+            _direction = new ShipDirection();
+        }
+        else 
+        {
+            // Random starting location
+            do _location = new Location(Random.Range(0, 3), Random.Range(0, 3), Random.Range(0, 3), Random.Range(0, 3));
+            while (_identifiedNodes.Contains(_location.ToInt()));
 
-        // Random starting direction
-        _direction = new ShipDirection();
-        for (var i = 0; i < 4; i++)
-            _direction.Rotate(new Axis((Dimension)Rnd.Range(0, 4), Rnd.Range(0, 2) == 1 ? -1 : 1), Rnd.Range(0, 2) == 1 ? -1 : 1);
+            // Random starting direction
+            _direction = new ShipDirection();
+            for (var i = 0; i < 4; i++)
+                _direction.Rotate(new Axis((Dimension)Random.Range(0, 4), Random.Range(0, 2) == 1 ? -1 : 1), Random.Range(0, 2) == 1 ? -1 : 1);
+        }
 
         Debug.LogFormat("[4D Tunnels #{0}] Starting at {1}. {2}", _moduleId, _symbolNames[_location.ToInt()], GetOrientationDescription(_location, _direction));
 
